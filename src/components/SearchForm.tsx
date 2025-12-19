@@ -1,0 +1,251 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { RouteSearchParams } from "@/lib/types";
+import { airlinesByCategory } from "@/lib/data/airlineCodes";
+import { FOCUSED_AIRLINES } from "@/lib/api/amadeus";
+import { AirportSelect } from "@/components/AirportSelect";
+
+interface SearchFormProps {
+  onSearch: (params: RouteSearchParams) => void;
+  isLoading?: boolean;
+}
+
+export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
+  const [origin, setOrigin] = useState("YYZ");
+  const [destination, setDestination] = useState("");
+  const [departureDate, setDepartureDate] = useState("");
+  const [selectedAirlines, setSelectedAirlines] = useState<string[]>(FOCUSED_AIRLINES);
+  const [nonStopOnly, setNonStopOnly] = useState(true);
+  const [expandedCategories, setExpandedCategories] = useState<string[]>(["Canadian Majors", "US Majors"]);
+
+  const handleAirlineToggle = (code: string) => {
+    setSelectedAirlines((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const handleCategoryToggle = (category: string) => {
+    setExpandedCategories((prev) =>
+      prev.includes(category)
+        ? prev.filter((c) => c !== category)
+        : [...prev, category]
+    );
+  };
+
+  const handleSelectCategory = (category: string) => {
+    const codes = airlinesByCategory[category].map((a) => a.code);
+    const allSelected = codes.every((c) => selectedAirlines.includes(c));
+
+    if (allSelected) {
+      setSelectedAirlines((prev) => prev.filter((c) => !codes.includes(c)));
+    } else {
+      setSelectedAirlines((prev) => [...new Set([...prev, ...codes])]);
+    }
+  };
+
+  const handleSelectAll = () => {
+    const allCodes = Object.values(airlinesByCategory)
+      .flat()
+      .map((a) => a.code);
+    setSelectedAirlines(allCodes);
+  };
+
+  const handleClearAll = () => {
+    setSelectedAirlines([]);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!origin || origin.length !== 3) {
+      alert("Please enter a valid 3-letter airport code");
+      return;
+    }
+
+    if (!departureDate) {
+      alert("Please select a departure date");
+      return;
+    }
+
+    if (selectedAirlines.length === 0) {
+      alert("Please select at least one airline");
+      return;
+    }
+
+    const params: RouteSearchParams = {
+      origin: origin.toUpperCase(),
+      departureDate,
+      interlineAirlines: selectedAirlines,
+      nonStopOnly,
+      maxResults: 250,
+      destination: destination.length === 3 ? destination.toUpperCase() : undefined,
+    };
+
+    onSearch(params);
+  };
+
+  // Get tomorrow's date as minimum date
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const minDate = tomorrow.toISOString().split("T")[0];
+
+  // Set default date to tomorrow if not set
+  if (!departureDate) {
+    setDepartureDate(minDate);
+  }
+
+  return (
+    <Card className="w-full">
+      <CardHeader className="pb-4">
+        <CardTitle>Standby Route Finder</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Origin & Destination */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>From</Label>
+              <AirportSelect
+                value={origin}
+                onChange={setOrigin}
+                placeholder="Search origin..."
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>To (optional)</Label>
+              <AirportSelect
+                value={destination}
+                onChange={setDestination}
+                placeholder="Search destination..."
+                allowEmpty
+                emptyLabel="All major hubs"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground -mt-3">
+            Leave &quot;To&quot; empty to search all major hubs, or enter a specific airport code
+          </p>
+
+          {/* Departure Date */}
+          <div className="space-y-2">
+            <Label htmlFor="departureDate">Departure Date</Label>
+            <Input
+              id="departureDate"
+              type="date"
+              value={departureDate}
+              onChange={(e) => setDepartureDate(e.target.value)}
+              min={minDate}
+            />
+          </div>
+
+          {/* Non-stop Toggle */}
+          <label className="flex items-center gap-3 cursor-pointer p-2 rounded-md hover:bg-muted">
+            <input
+              type="checkbox"
+              checked={nonStopOnly}
+              onChange={(e) => setNonStopOnly(e.target.checked)}
+              className="rounded h-4 w-4"
+            />
+            <span className="font-medium">Non-stop flights only</span>
+          </label>
+
+          {/* Airline Selection */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <Label>Interline Airlines ({selectedAirlines.length} selected)</Label>
+              <div className="flex gap-1">
+                <Button type="button" variant="ghost" size="sm" onClick={handleSelectAll}>
+                  All
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={handleClearAll}>
+                  None
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2 max-h-[400px] overflow-y-auto border rounded-md p-2">
+              {Object.entries(airlinesByCategory).map(([category, airlines]) => {
+                const isExpanded = expandedCategories.includes(category);
+                const selectedInCategory = airlines.filter((a) =>
+                  selectedAirlines.includes(a.code)
+                ).length;
+
+                return (
+                  <div key={category} className="border-b last:border-b-0 pb-2">
+                    <div
+                      className="flex items-center justify-between py-1 cursor-pointer hover:bg-muted rounded px-2"
+                      onClick={() => handleCategoryToggle(category)}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm">{isExpanded ? "▼" : "▶"}</span>
+                        <span className="font-medium text-sm">{category}</span>
+                        <span className="text-xs text-muted-foreground">
+                          ({selectedInCategory}/{airlines.length})
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectCategory(category);
+                        }}
+                      >
+                        Toggle
+                      </Button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="grid grid-cols-1 gap-1 mt-1 ml-4">
+                        {airlines.map((airline) => (
+                          <label
+                            key={airline.code}
+                            className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-sm ${
+                              selectedAirlines.includes(airline.code)
+                                ? "bg-primary/10"
+                                : "hover:bg-muted"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedAirlines.includes(airline.code)}
+                              onChange={() => handleAirlineToggle(airline.code)}
+                              className="rounded h-3.5 w-3.5"
+                            />
+                            <span className="font-mono text-xs w-8">{airline.code}</span>
+                            <span className="text-muted-foreground truncate">
+                              {airline.name}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Submit Button */}
+          <Button type="submit" className="w-full" size="lg" disabled={isLoading}>
+            {isLoading ? (
+              <span className="flex items-center gap-2">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                Searching...
+              </span>
+            ) : (
+              "Find Routes"
+            )}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
