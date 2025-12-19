@@ -8,6 +8,7 @@ import {
   discoverRoundTripRoutes,
   groupRoutesByDestination,
   getAirportName,
+  getAirlineName,
   ProgressCallback,
 } from "@/lib/api/amadeus";
 import { Button } from "@/components/ui/button";
@@ -410,7 +411,7 @@ export default function Home() {
                       <option value="">All ({uniqueAirlines.length})</option>
                       {uniqueAirlines.map((code) => (
                         <option key={code} value={code}>
-                          {code}
+                          {getAirlineName(code)}
                         </option>
                       ))}
                     </select>
