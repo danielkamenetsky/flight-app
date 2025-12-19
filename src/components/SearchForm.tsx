@@ -45,22 +45,35 @@ interface SearchFormProps {
 }
 
 export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
-  // Load saved preferences or use defaults
-  const saved = loadPreferences();
-
-  const [origin, setOrigin] = useState(saved?.origin || "YYZ");
+  // Use stable defaults for SSR, then load from localStorage on mount
+  const [origin, setOrigin] = useState("YYZ");
   const [destination, setDestination] = useState("");
   const [departureDate, setDepartureDate] = useState("");
   const [isRoundTrip, setIsRoundTrip] = useState(false);
   const [returnDate, setReturnDate] = useState("");
-  const [selectedAirlines, setSelectedAirlines] = useState<string[]>(saved?.selectedAirlines || FOCUSED_AIRLINES);
-  const [nonStopOnly, setNonStopOnly] = useState(saved?.nonStopOnly ?? true);
-  const [expandedCategories, setExpandedCategories] = useState<string[]>(saved?.expandedCategories || ["Canadian Majors", "US Majors"]);
+  const [selectedAirlines, setSelectedAirlines] = useState<string[]>(FOCUSED_AIRLINES);
+  const [nonStopOnly, setNonStopOnly] = useState(true);
+  const [expandedCategories, setExpandedCategories] = useState<string[]>(["Canadian Majors", "US Majors"]);
+  const [isHydrated, setIsHydrated] = useState(false);
 
-  // Save preferences when they change
+  // Load preferences from localStorage after hydration
   useEffect(() => {
-    savePreferences({ origin, selectedAirlines, nonStopOnly, expandedCategories });
-  }, [origin, selectedAirlines, nonStopOnly, expandedCategories]);
+    const saved = loadPreferences();
+    if (saved) {
+      setOrigin(saved.origin);
+      setSelectedAirlines(saved.selectedAirlines);
+      setNonStopOnly(saved.nonStopOnly);
+      setExpandedCategories(saved.expandedCategories);
+    }
+    setIsHydrated(true);
+  }, []);
+
+  // Save preferences when they change (only after hydration)
+  useEffect(() => {
+    if (isHydrated) {
+      savePreferences({ origin, selectedAirlines, nonStopOnly, expandedCategories });
+    }
+  }, [origin, selectedAirlines, nonStopOnly, expandedCategories, isHydrated]);
 
   const handleAirlineToggle = (code: string) => {
     setSelectedAirlines((prev) =>
