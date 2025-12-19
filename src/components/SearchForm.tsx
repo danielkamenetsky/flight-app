@@ -24,8 +24,17 @@ function loadPreferences(): SearchPreferences | null {
   if (typeof window === "undefined") return null;
   try {
     const saved = localStorage.getItem(PREFS_KEY);
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    // Validate structure
+    if (typeof parsed.origin !== "string" || !Array.isArray(parsed.selectedAirlines)) {
+      localStorage.removeItem(PREFS_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
+    // Clear corrupted data
+    localStorage.removeItem(PREFS_KEY);
     return null;
   }
 }
@@ -47,7 +56,8 @@ interface SearchFormProps {
 export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   // Use stable defaults for SSR, then load from localStorage on mount
   const [origin, setOrigin] = useState("YYZ");
-  const [destination, setDestination] = useState("");
+  const [destinations, setDestinations] = useState<string[]>([]);
+  const [destinationInput, setDestinationInput] = useState("");
   const [departureDate, setDepartureDate] = useState("");
   const [isRoundTrip, setIsRoundTrip] = useState(false);
   const [returnDate, setReturnDate] = useState("");
@@ -74,6 +84,18 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
       savePreferences({ origin, selectedAirlines, nonStopOnly, expandedCategories });
     }
   }, [origin, selectedAirlines, nonStopOnly, expandedCategories, isHydrated]);
+
+  // Destination management
+  const addDestination = (code: string) => {
+    if (code && code.length >= 3 && !destinations.includes(code.toUpperCase())) {
+      setDestinations((prev) => [...prev, code.toUpperCase()]);
+      setDestinationInput("");
+    }
+  };
+
+  const removeDestination = (code: string) => {
+    setDestinations((prev) => prev.filter((d) => d !== code));
+  };
 
   const handleAirlineToggle = (code: string) => {
     setSelectedAirlines((prev) =>
@@ -146,7 +168,7 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
       interlineAirlines: selectedAirlines,
       nonStopOnly,
       maxResults: 250,
-      destination: destination.length >= 3 ? destination.toUpperCase() : undefined,
+      destinations: destinations.length > 0 ? destinations : undefined,
     };
 
     onSearch(params);
@@ -164,13 +186,13 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
 
   return (
     <Card className="w-full">
-      <CardHeader className="pb-4">
-        <CardTitle>Standby Route Finder</CardTitle>
+      <CardHeader className="pb-3 sm:pb-4 px-3 sm:px-6">
+        <CardTitle className="text-lg sm:text-xl">Search Flights</CardTitle>
       </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-5">
+      <CardContent className="px-3 sm:px-6">
+        <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
           {/* Origin & Destination */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label>From</Label>
               <AirportSelect
@@ -182,16 +204,47 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
             <div className="space-y-2">
               <Label>To (optional)</Label>
               <AirportSelect
-                value={destination}
-                onChange={setDestination}
+                value={destinationInput}
+                onChange={(code) => {
+                  if (code) {
+                    addDestination(code);
+                  }
+                }}
                 placeholder="Search destination..."
                 allowEmpty
                 emptyLabel="All major hubs"
               />
+              {/* Selected destinations as chips */}
+              {destinations.length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {destinations.map((dest) => (
+                    <span
+                      key={dest}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-mono"
+                    >
+                      {dest}
+                      <button
+                        type="button"
+                        onClick={() => removeDestination(dest)}
+                        className="hover:text-destructive"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setDestinations([])}
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           <p className="text-xs text-muted-foreground -mt-3">
-            Leave &quot;To&quot; empty to search all major hubs, or enter a specific airport code
+            Leave &quot;To&quot; empty to search all major hubs, or add specific destinations
           </p>
 
           {/* Trip Type Toggle */}
@@ -254,21 +307,21 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
           </label>
 
           {/* Airline Selection */}
-          <div className="space-y-3">
+          <div className="space-y-2 sm:space-y-3">
             <div className="flex items-center justify-between">
-              <Label>Interline Airlines ({selectedAirlines.length} selected)</Label>
-              <div className="flex gap-1">
-                <Button type="button" variant="ghost" size="sm" onClick={handleSelectAll}>
+              <Label className="text-sm">Airlines ({selectedAirlines.length})</Label>
+              <div className="flex gap-0.5">
+                <Button type="button" variant="ghost" size="sm" onClick={handleSelectAll} className="h-7 text-xs px-2">
                   All
                 </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={handleClearAll}>
+                <Button type="button" variant="ghost" size="sm" onClick={handleClearAll} className="h-7 text-xs px-2">
                   None
                 </Button>
               </div>
             </div>
 
             {/* Porter Airlines - Primary */}
-            <label className={`flex items-center gap-3 p-3 rounded-lg border-2 cursor-pointer ${
+            <label className={`flex items-center gap-2 sm:gap-3 p-2 sm:p-3 rounded-lg border-2 cursor-pointer ${
               selectedAirlines.includes("PD")
                 ? "border-primary bg-primary/10"
                 : "border-muted hover:border-primary/50"
@@ -279,14 +332,14 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
                 onChange={() => handleAirlineToggle("PD")}
                 className="rounded h-4 w-4"
               />
-              <div className="flex-1">
-                <span className="font-semibold">Porter Airlines</span>
-                <span className="text-muted-foreground ml-2 font-mono text-sm">PD</span>
+              <div className="flex-1 min-w-0">
+                <span className="font-semibold text-sm sm:text-base">Porter Airlines</span>
+                <span className="text-muted-foreground ml-1 sm:ml-2 font-mono text-xs sm:text-sm">PD</span>
               </div>
-              <span className="text-xs text-muted-foreground">My Airline</span>
+              <span className="text-[10px] sm:text-xs text-muted-foreground whitespace-nowrap">My Airline</span>
             </label>
 
-            <div className="space-y-2 max-h-[400px] overflow-y-auto border rounded-md p-2">
+            <div className="space-y-2 max-h-[250px] sm:max-h-[400px] overflow-y-auto border rounded-md p-1.5 sm:p-2">
               {Object.entries(airlinesByCategory).map(([category, airlines]) => {
                 const isExpanded = expandedCategories.includes(category);
                 const selectedInCategory = airlines.filter((a) =>

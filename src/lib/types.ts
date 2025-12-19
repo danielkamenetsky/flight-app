@@ -159,5 +159,6 @@ export interface RouteSearchParams {
   interlineAirlines: string[];
   maxResults?: number;
   nonStopOnly?: boolean;
-  destination?: string; // Optional: if set, only search this destination
+  destination?: string; // Optional: if set, only search this destination (deprecated, use destinations)
+  destinations?: string[]; // Optional: if set, search these specific destinations
 }

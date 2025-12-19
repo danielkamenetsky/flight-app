@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { SearchForm } from "@/components/SearchForm";
 import { RouteGroup } from "@/components/RouteCard";
-import { RouteSearchParams, StandbyRouteOption } from "@/lib/types";
+import { RouteSearchParams, StandbyRouteOption, RouteSearchResults } from "@/lib/types";
 import {
   discoverRoundTripRoutes,
   groupRoutesByDestination,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/amadeus";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { getCached, setCache, getSearchCacheKey, getCacheInfo, clearCache, initCache } from "@/lib/cache";
 
 interface SearchProgress {
   current: number;
@@ -20,7 +21,7 @@ interface SearchProgress {
   routesFound: number;
 }
 
-type SortOption = "time" | "airline" | "duration" | "destination";
+type SortOption = "time" | "airline" | "duration" | "destination"; // | "availability" - commented out due to unreliable test API data
 
 export default function Home() {
   const [routes, setRoutes] = useState<StandbyRouteOption[]>([]);
@@ -32,7 +33,21 @@ export default function Home() {
   const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>("time");
   const [filterAirline, setFilterAirline] = useState<string>("");
+  const [filterOrigin, setFilterOrigin] = useState<string>("");
   const [showReturn, setShowReturn] = useState(false);
+  const [cacheInfo, setCacheInfo] = useState({ count: 0, size: "0 KB" });
+  const [usedCache, setUsedCache] = useState(false);
+
+  // Initialize cache and update info on mount
+  useEffect(() => {
+    initCache(); // Clear old/corrupted data
+    setCacheInfo(getCacheInfo());
+  }, []);
+
+  // Update cache info after searches
+  useEffect(() => {
+    setCacheInfo(getCacheInfo());
+  }, [routes]);
 
   // Get the active routes based on outbound/return toggle
   const activeRoutes = showReturn ? returnRoutes : routes;
@@ -43,6 +58,12 @@ export default function Home() {
     return Array.from(airlines).sort();
   }, [activeRoutes]);
 
+  // Get unique origin airports from results
+  const uniqueOrigins = useMemo(() => {
+    const origins = new Set(activeRoutes.map((r) => r.originAirport).filter(Boolean));
+    return Array.from(origins).sort() as string[];
+  }, [activeRoutes]);
+
   // Sort and filter routes
   const processedRoutes = useMemo(() => {
     let filtered = activeRoutes;
@@ -50,6 +71,11 @@ export default function Home() {
     // Apply airline filter
     if (filterAirline) {
       filtered = filtered.filter((r) => r.airline === filterAirline);
+    }
+
+    // Apply origin airport filter
+    if (filterOrigin) {
+      filtered = filtered.filter((r) => r.originAirport === filterOrigin);
     }
 
     // Apply sorting
@@ -69,11 +95,26 @@ export default function Home() {
           return parseDuration(a.duration) - parseDuration(b.duration);
         case "destination":
           return a.destination.localeCompare(b.destination);
+        // COMMENTED OUT - Amadeus test API returns unreliable seat data
+        // case "availability":
+        //   const getPriority = (seats?: number) => {
+        //     if (seats === undefined) return 4;
+        //     if (seats >= 9) return 1;
+        //     if (seats >= 5) return 2;
+        //     return 3;
+        //   };
+        //   const priorityA = getPriority(a.numberOfBookableSeats);
+        //   const priorityB = getPriority(b.numberOfBookableSeats);
+        //   if (priorityA !== priorityB) return priorityA - priorityB;
+        //   const seatsA = a.numberOfBookableSeats ?? -1;
+        //   const seatsB = b.numberOfBookableSeats ?? -1;
+        //   if (seatsA !== seatsB) return seatsB - seatsA;
+        //   return new Date(a.departure).getTime() - new Date(b.departure).getTime();
         default:
           return 0;
       }
     });
-  }, [activeRoutes, sortBy, filterAirline]);
+  }, [activeRoutes, sortBy, filterAirline, filterOrigin]);
 
   // Export to CSV
   const exportToCSV = () => {
@@ -99,15 +140,33 @@ export default function Home() {
     URL.revokeObjectURL(url);
   };
 
-  const handleSearch = async (params: RouteSearchParams) => {
-    setIsLoading(true);
+  const handleSearch = async (params: RouteSearchParams, forceRefresh = false) => {
     setHasSearched(true);
     setError(null);
     setSearchParams(params);
+    setShowReturn(false);
+    setUsedCache(false);
+    setFilterAirline("");
+    setFilterOrigin("");
+
+    // Check cache first (unless force refresh)
+    const cacheKey = getSearchCacheKey(params);
+    if (!forceRefresh) {
+      const cached = getCached<RouteSearchResults>("search", cacheKey);
+      if (cached) {
+        console.log("Using cached results");
+        setRoutes(cached.outbound);
+        setReturnRoutes(cached.return || []);
+        setUsedCache(true);
+        return;
+      }
+    }
+
+    // No cache, fetch from API
+    setIsLoading(true);
     setProgress(null);
     setRoutes([]);
     setReturnRoutes([]);
-    setShowReturn(false);
 
     const onProgress: ProgressCallback = (p) => {
       setProgress(p);
@@ -119,6 +178,9 @@ export default function Home() {
       if (results.return) {
         setReturnRoutes(results.return);
       }
+
+      // Cache the results
+      setCache("search", cacheKey, results);
     } catch (err) {
       console.error("Error searching routes:", err);
       setError(
@@ -134,6 +196,11 @@ export default function Home() {
     }
   };
 
+  const handleClearCache = () => {
+    clearCache();
+    setCacheInfo(getCacheInfo());
+  };
+
   // Group routes by destination (using processed/filtered routes)
   const groupedRoutes = groupRoutesByDestination(processedRoutes);
   const sortedDestinations = Array.from(groupedRoutes.entries()).sort(
@@ -142,25 +209,35 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-background">
-      <main className="container mx-auto px-4 py-8">
+      <main className="container mx-auto px-3 sm:px-4 py-4 sm:py-8 max-w-7xl">
         {/* Header */}
-        <div className="mb-8">
-          <div className="flex justify-end mb-2">
+        <div className="mb-4 sm:mb-8">
+          <div className="flex justify-end items-center gap-2 mb-2">
+            {cacheInfo.count > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleClearCache}
+                className="h-7 text-xs text-muted-foreground"
+              >
+                Clear cache ({cacheInfo.count})
+              </Button>
+            )}
             <ThemeToggle />
           </div>
           <div className="text-center">
-            <h1 className="text-4xl font-bold tracking-tight">
+            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight">
               Standby Route Finder
             </h1>
-            <p className="mt-2 text-lg text-muted-foreground">
+            <p className="mt-1 sm:mt-2 text-sm sm:text-lg text-muted-foreground">
               Discover available interline routes from your airport
             </p>
           </div>
         </div>
 
-        <div className="grid gap-8 lg:grid-cols-[420px_1fr]">
+        <div className="grid gap-6 lg:gap-8 lg:grid-cols-[380px_1fr]">
           {/* Search Form */}
-          <div className="lg:sticky lg:top-8 lg:self-start">
+          <div className="lg:sticky lg:top-4 lg:self-start">
             <SearchForm onSearch={handleSearch} isLoading={isLoading} />
           </div>
 
@@ -248,32 +325,46 @@ export default function Home() {
                 )}
 
                 {/* Summary */}
-                <div className="flex items-center justify-between p-4 rounded-lg bg-card border">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 sm:p-4 rounded-lg bg-card border">
                   <div>
-                    <h2 className="text-xl font-semibold">
+                    <h2 className="text-lg sm:text-xl font-semibold">
                       {showReturn ? "Return" : "Outbound"} Routes {showReturn ? "to" : "from"} {getAirportName(searchParams?.origin || "")}
                     </h2>
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-xs sm:text-sm text-muted-foreground">
                       {processedRoutes.length} flights to {groupedRoutes.size} destinations
-                      {filterAirline && ` (filtered from ${showReturn ? returnRoutes.length : routes.length})`}
+                      {(filterAirline || filterOrigin) && ` (filtered from ${showReturn ? returnRoutes.length : routes.length})`}
                     </p>
+                    {usedCache && (
+                      <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1 mt-1">
+                        <span>Cached results</span>
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-xs underline"
+                          onClick={() => searchParams && handleSearch(searchParams, true)}
+                        >
+                          Refresh
+                        </Button>
+                      </p>
+                    )}
                   </div>
-                  <div className="text-right text-sm text-muted-foreground">
+                  <div className="text-left sm:text-right text-xs sm:text-sm text-muted-foreground">
                     <p>{searchParams?.interlineAirlines.length} airlines searched</p>
                     <p>{searchParams?.nonStopOnly ? "Non-stop only" : "Including connections"}</p>
                   </div>
                 </div>
 
                 {/* Sort, Filter & Export Controls */}
-                <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-muted/50 border">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 p-2 sm:p-3 rounded-lg bg-muted/50 border">
                   {/* Sort */}
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">Sort:</span>
-                    <div className="flex gap-1">
+                  <div className="flex items-center gap-1 sm:gap-2">
+                    <span className="text-xs sm:text-sm font-medium">Sort:</span>
+                    <div className="flex gap-0.5 sm:gap-1 flex-wrap">
                       {[
                         { value: "time", label: "Time" },
+                        // { value: "availability", label: "Seats" }, // Commented out - unreliable test API data
                         { value: "airline", label: "Airline" },
-                        { value: "duration", label: "Duration" },
+                        { value: "duration", label: "Dur" },
                         { value: "destination", label: "Dest" },
                       ].map((option) => (
                         <Button
@@ -281,7 +372,7 @@ export default function Home() {
                           variant={sortBy === option.value ? "default" : "outline"}
                           size="sm"
                           onClick={() => setSortBy(option.value as SortOption)}
-                          className="h-7 text-xs"
+                          className="h-6 sm:h-7 text-[10px] sm:text-xs px-1.5 sm:px-2"
                         >
                           {option.label}
                         </Button>
@@ -289,13 +380,32 @@ export default function Home() {
                     </div>
                   </div>
 
+                  {/* Filter by Origin Airport */}
+                  {uniqueOrigins.length > 1 && (
+                    <div className="flex items-center gap-1 sm:gap-2">
+                      <span className="text-xs sm:text-sm font-medium">From:</span>
+                      <select
+                        value={filterOrigin}
+                        onChange={(e) => setFilterOrigin(e.target.value)}
+                        className="h-6 sm:h-7 text-xs rounded border bg-background px-1 sm:px-2"
+                      >
+                        <option value="">All ({uniqueOrigins.length})</option>
+                        {uniqueOrigins.map((code) => (
+                          <option key={code} value={code}>
+                            {code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   {/* Filter by Airline */}
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">Airline:</span>
+                  <div className="flex items-center gap-1 sm:gap-2">
+                    <span className="text-xs sm:text-sm font-medium">Airline:</span>
                     <select
                       value={filterAirline}
                       onChange={(e) => setFilterAirline(e.target.value)}
-                      className="h-7 text-xs rounded border bg-background px-2"
+                      className="h-6 sm:h-7 text-xs rounded border bg-background px-1 sm:px-2"
                     >
                       <option value="">All ({uniqueAirlines.length})</option>
                       {uniqueAirlines.map((code) => (
@@ -308,8 +418,8 @@ export default function Home() {
 
                   {/* Export */}
                   <div className="ml-auto">
-                    <Button variant="outline" size="sm" onClick={exportToCSV} className="h-7 text-xs">
-                      Export CSV
+                    <Button variant="outline" size="sm" onClick={exportToCSV} className="h-6 sm:h-7 text-[10px] sm:text-xs px-2">
+                      Export
                     </Button>
                   </div>
                 </div>

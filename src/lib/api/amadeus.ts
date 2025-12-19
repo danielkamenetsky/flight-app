@@ -120,6 +120,54 @@ export type ProgressCallback = (progress: {
 }) => void;
 
 /**
+ * Safely parse JSON response, handling control characters
+ */
+async function safeJsonParse(response: Response): Promise<unknown> {
+  const text = await response.text();
+  // Remove ALL control characters including newlines INSIDE strings
+  // Keep only printable ASCII (32-126) and extended chars, plus structural whitespace
+  let inString = false;
+  let escaped = false;
+  let clean = '';
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const code = char.charCodeAt(0);
+
+    if (escaped) {
+      clean += char;
+      escaped = false;
+      continue;
+    }
+
+    if (char === '\\' && inString) {
+      escaped = true;
+      clean += char;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = !inString;
+      clean += char;
+      continue;
+    }
+
+    if (inString) {
+      // Inside a string: only keep printable chars (32-126) and high unicode
+      if (code >= 32 && code !== 127) {
+        clean += char;
+      }
+      // Skip control chars inside strings
+    } else {
+      // Outside strings: keep everything (whitespace is fine here)
+      clean += char;
+    }
+  }
+
+  return JSON.parse(clean);
+}
+
+/**
  * Get OAuth2 access token from Amadeus
  */
 async function getAccessToken(): Promise<string> {
@@ -149,7 +197,7 @@ async function getAccessToken(): Promise<string> {
     throw new Error(`Failed to get access token: ${error}`);
   }
 
-  const data = await response.json();
+  const data = await safeJsonParse(response) as { access_token: string; expires_in: number };
   accessToken = data.access_token;
   tokenExpiry = Date.now() + (data.expires_in - 300) * 1000;
 
@@ -274,13 +322,20 @@ async function searchDestination(
     return routes;
   }
 
-  const data = await response.json();
+  let data: { data?: unknown[] };
+  try {
+    data = await safeJsonParse(response) as { data?: unknown[] };
+  } catch (e) {
+    console.error("Failed to parse API response:", e);
+    return routes;
+  }
 
   if (!data.data || !Array.isArray(data.data)) {
     return routes;
   }
 
-  for (const offer of data.data) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const offer of data.data as any[]) {
     if (!offer.itineraries?.[0]?.segments) continue;
 
     const segment = offer.itineraries[0].segments[0];
@@ -323,17 +378,26 @@ export async function discoverStandbyRoutes(
 
   console.log(`Searching from ${isMultiOrigin ? originAirports.join(", ") : params.origin}...`);
 
-  // If a specific destination is provided, only search that one
-  if (params.destination) {
-    // Also expand destination if it's a city group
-    const destAirports = getAirportCodes(params.destination);
-    const totalSearches = originAirports.length * destAirports.length;
+  // Handle specific destinations (single or multiple)
+  const specificDestinations = params.destinations || (params.destination ? [params.destination] : null);
+
+  if (specificDestinations && specificDestinations.length > 0) {
+    // Expand all destinations to their airport codes
+    const allDestAirports: string[] = [];
+    for (const dest of specificDestinations) {
+      const destAirports = getAirportCodes(dest);
+      allDestAirports.push(...destAirports);
+    }
+    // Remove duplicates
+    const uniqueDestAirports = [...new Set(allDestAirports)];
+
+    const totalSearches = originAirports.length * uniqueDestAirports.length;
     let currentSearch = 0;
 
-    console.log(`Searching ${destAirports.join(", ")} with ${params.interlineAirlines.length} airlines...`);
+    console.log(`Searching ${uniqueDestAirports.join(", ")} with ${params.interlineAirlines.length} airlines...`);
 
     for (const origin of originAirports) {
-      for (const dest of destAirports) {
+      for (const dest of uniqueDestAirports) {
         currentSearch++;
 
         if (onProgress) {
@@ -371,7 +435,7 @@ export async function discoverStandbyRoutes(
       onProgress({
         current: totalSearches,
         total: totalSearches,
-        destination: params.destination.toUpperCase(),
+        destination: specificDestinations.join(", "),
         routesFound: allRoutes.length,
       });
     }
@@ -455,16 +519,21 @@ export async function discoverRoundTripRoutes(
   // Search outbound flights
   const outbound = await discoverStandbyRoutes(params, onProgress);
 
+  // Get specific destinations (single or multiple)
+  const specificDestinations = params.destinations || (params.destination ? [params.destination] : null);
+
   // If no return date, just return outbound
-  if (!params.returnDate || !params.destination) {
+  if (!params.returnDate || !specificDestinations || specificDestinations.length === 0) {
     return { outbound };
   }
 
-  // Search return flights (swap origin and destination)
+  // For return flights, we search from each destination back to origin
+  // If multiple destinations, we need to search all of them
   const returnParams: RouteSearchParams = {
     ...params,
-    origin: params.destination,
-    destination: params.origin,
+    // Use first destination as primary origin for return (expand to all airports)
+    origin: specificDestinations[0],
+    destinations: [params.origin], // Return to original origin
     departureDate: params.returnDate,
   };
 

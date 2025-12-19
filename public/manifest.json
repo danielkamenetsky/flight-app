@@ -1,0 +1,18 @@
+{
+  "name": "Standby Route Finder",
+  "short_name": "Standby",
+  "description": "Find available interline routes for standby travel",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
