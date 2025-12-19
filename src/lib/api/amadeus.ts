@@ -1,6 +1,6 @@
-import { StandbyRouteOption, RouteSearchParams } from "../types";
+import { StandbyRouteOption, RouteSearchParams, RouteSearchResults } from "../types";
 import { airlineCodeToName } from "../data/airlineCodes";
-import { getAirportCodes, isCityGroup } from "../data/airports";
+import { getAirportCodes } from "../data/airports";
 
 // Amadeus API base URL (use test.api for test credentials, api for production)
 const AMADEUS_BASE_URL = "https://test.api.amadeus.com";
@@ -443,6 +443,47 @@ export async function discoverStandbyRoutes(
   }
 
   return deduplicateAndSort(allRoutes);
+}
+
+/**
+ * Search for round-trip routes (outbound + return)
+ */
+export async function discoverRoundTripRoutes(
+  params: RouteSearchParams,
+  onProgress?: ProgressCallback
+): Promise<RouteSearchResults> {
+  // Search outbound flights
+  const outbound = await discoverStandbyRoutes(params, onProgress);
+
+  // If no return date, just return outbound
+  if (!params.returnDate || !params.destination) {
+    return { outbound };
+  }
+
+  // Search return flights (swap origin and destination)
+  const returnParams: RouteSearchParams = {
+    ...params,
+    origin: params.destination,
+    destination: params.origin,
+    departureDate: params.returnDate,
+  };
+
+  const returnFlights = await discoverStandbyRoutes(returnParams, (p) => {
+    if (onProgress) {
+      onProgress({
+        ...p,
+        destination: `Return: ${p.destination}`,
+      });
+    }
+  });
+
+  // Mark return flights
+  const markedReturn = returnFlights.map((r) => ({ ...r, isReturn: true }));
+
+  return {
+    outbound,
+    return: markedReturn,
+  };
 }
 
 /**

@@ -144,11 +144,18 @@ export interface StandbyRouteOption {
   hasGeneralAvailability: boolean;
   numberOfBookableSeats?: number;
   originAirport?: string; // For multi-airport city searches
+  isReturn?: boolean; // True if this is a return flight
+}
+
+export interface RouteSearchResults {
+  outbound: StandbyRouteOption[];
+  return?: StandbyRouteOption[];
 }
 
 export interface RouteSearchParams {
   origin: string;
   departureDate: string;
+  returnDate?: string; // Optional: for round-trip searches
   interlineAirlines: string[];
   maxResults?: number;
   nonStopOnly?: boolean;

@@ -51,6 +51,8 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   const [origin, setOrigin] = useState(saved?.origin || "YYZ");
   const [destination, setDestination] = useState("");
   const [departureDate, setDepartureDate] = useState("");
+  const [isRoundTrip, setIsRoundTrip] = useState(false);
+  const [returnDate, setReturnDate] = useState("");
   const [selectedAirlines, setSelectedAirlines] = useState<string[]>(saved?.selectedAirlines || FOCUSED_AIRLINES);
   const [nonStopOnly, setNonStopOnly] = useState(saved?.nonStopOnly ?? true);
   const [expandedCategories, setExpandedCategories] = useState<string[]>(saved?.expandedCategories || ["Canadian Majors", "US Majors"]);
@@ -99,13 +101,23 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!origin || origin.length !== 3) {
-      alert("Please enter a valid 3-letter airport code");
+    if (!origin || origin.length < 3) {
+      alert("Please select an origin airport");
       return;
     }
 
     if (!departureDate) {
       alert("Please select a departure date");
+      return;
+    }
+
+    if (isRoundTrip && !returnDate) {
+      alert("Please select a return date for round-trip");
+      return;
+    }
+
+    if (isRoundTrip && returnDate && returnDate < departureDate) {
+      alert("Return date must be after departure date");
       return;
     }
 
@@ -117,10 +129,11 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
     const params: RouteSearchParams = {
       origin: origin.toUpperCase(),
       departureDate,
+      returnDate: isRoundTrip && returnDate ? returnDate : undefined,
       interlineAirlines: selectedAirlines,
       nonStopOnly,
       maxResults: 250,
-      destination: destination.length === 3 ? destination.toUpperCase() : undefined,
+      destination: destination.length >= 3 ? destination.toUpperCase() : undefined,
     };
 
     onSearch(params);
@@ -168,16 +181,52 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
             Leave &quot;To&quot; empty to search all major hubs, or enter a specific airport code
           </p>
 
-          {/* Departure Date */}
-          <div className="space-y-2">
-            <Label htmlFor="departureDate">Departure Date</Label>
-            <Input
-              id="departureDate"
-              type="date"
-              value={departureDate}
-              onChange={(e) => setDepartureDate(e.target.value)}
-              min={minDate}
-            />
+          {/* Trip Type Toggle */}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant={!isRoundTrip ? "default" : "outline"}
+              size="sm"
+              onClick={() => setIsRoundTrip(false)}
+              className="flex-1"
+            >
+              One-way
+            </Button>
+            <Button
+              type="button"
+              variant={isRoundTrip ? "default" : "outline"}
+              size="sm"
+              onClick={() => setIsRoundTrip(true)}
+              className="flex-1"
+            >
+              Round-trip
+            </Button>
+          </div>
+
+          {/* Dates */}
+          <div className={`grid gap-3 ${isRoundTrip ? "grid-cols-2" : "grid-cols-1"}`}>
+            <div className="space-y-2">
+              <Label htmlFor="departureDate">Departure</Label>
+              <Input
+                id="departureDate"
+                type="date"
+                value={departureDate}
+                onChange={(e) => setDepartureDate(e.target.value)}
+                min={minDate}
+              />
+            </div>
+            {isRoundTrip && (
+              <div className="space-y-2">
+                <Label htmlFor="returnDate">Return</Label>
+                <Input
+                  id="returnDate"
+                  type="date"
+                  value={returnDate}
+                  onChange={(e) => setReturnDate(e.target.value)}
+                  min={departureDate || minDate}
+                />
+              </div>
+            )}
           </div>
 
           {/* Non-stop Toggle */}
@@ -204,6 +253,25 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
                 </Button>
               </div>
             </div>
+
+            {/* Porter Airlines - Primary */}
+            <label className={`flex items-center gap-3 p-3 rounded-lg border-2 cursor-pointer ${
+              selectedAirlines.includes("PD")
+                ? "border-primary bg-primary/10"
+                : "border-muted hover:border-primary/50"
+            }`}>
+              <input
+                type="checkbox"
+                checked={selectedAirlines.includes("PD")}
+                onChange={() => handleAirlineToggle("PD")}
+                className="rounded h-4 w-4"
+              />
+              <div className="flex-1">
+                <span className="font-semibold">Porter Airlines</span>
+                <span className="text-muted-foreground ml-2 font-mono text-sm">PD</span>
+              </div>
+              <span className="text-xs text-muted-foreground">My Airline</span>
+            </label>
 
             <div className="space-y-2 max-h-[400px] overflow-y-auto border rounded-md p-2">
               {Object.entries(airlinesByCategory).map(([category, airlines]) => {

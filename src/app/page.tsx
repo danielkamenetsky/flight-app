@@ -5,7 +5,7 @@ import { SearchForm } from "@/components/SearchForm";
 import { RouteGroup } from "@/components/RouteCard";
 import { RouteSearchParams, StandbyRouteOption } from "@/lib/types";
 import {
-  discoverStandbyRoutes,
+  discoverRoundTripRoutes,
   groupRoutesByDestination,
   getAirportName,
   ProgressCallback,
@@ -24,6 +24,7 @@ type SortOption = "time" | "airline" | "duration" | "destination";
 
 export default function Home() {
   const [routes, setRoutes] = useState<StandbyRouteOption[]>([]);
+  const [returnRoutes, setReturnRoutes] = useState<StandbyRouteOption[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,16 +32,20 @@ export default function Home() {
   const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>("time");
   const [filterAirline, setFilterAirline] = useState<string>("");
+  const [showReturn, setShowReturn] = useState(false);
+
+  // Get the active routes based on outbound/return toggle
+  const activeRoutes = showReturn ? returnRoutes : routes;
 
   // Get unique airlines from results
   const uniqueAirlines = useMemo(() => {
-    const airlines = new Set(routes.map((r) => r.airline));
+    const airlines = new Set(activeRoutes.map((r) => r.airline));
     return Array.from(airlines).sort();
-  }, [routes]);
+  }, [activeRoutes]);
 
   // Sort and filter routes
   const processedRoutes = useMemo(() => {
-    let filtered = routes;
+    let filtered = activeRoutes;
 
     // Apply airline filter
     if (filterAirline) {
@@ -68,7 +73,7 @@ export default function Home() {
           return 0;
       }
     });
-  }, [routes, sortBy, filterAirline]);
+  }, [activeRoutes, sortBy, filterAirline]);
 
   // Export to CSV
   const exportToCSV = () => {
@@ -101,14 +106,19 @@ export default function Home() {
     setSearchParams(params);
     setProgress(null);
     setRoutes([]);
+    setReturnRoutes([]);
+    setShowReturn(false);
 
     const onProgress: ProgressCallback = (p) => {
       setProgress(p);
     };
 
     try {
-      const results = await discoverStandbyRoutes(params, onProgress);
-      setRoutes(results);
+      const results = await discoverRoundTripRoutes(params, onProgress);
+      setRoutes(results.outbound);
+      if (results.return) {
+        setReturnRoutes(results.return);
+      }
     } catch (err) {
       console.error("Error searching routes:", err);
       setError(
@@ -117,6 +127,7 @@ export default function Home() {
           : "Failed to search routes. Please try again."
       );
       setRoutes([]);
+      setReturnRoutes([]);
     } finally {
       setIsLoading(false);
       setProgress(null);
@@ -216,15 +227,35 @@ export default function Home() {
             {/* Results */}
             {!isLoading && routes.length > 0 && (
               <div className="space-y-6">
+                {/* Outbound/Return Toggle (for round-trip) */}
+                {returnRoutes.length > 0 && (
+                  <div className="flex gap-2">
+                    <Button
+                      variant={!showReturn ? "default" : "outline"}
+                      onClick={() => setShowReturn(false)}
+                      className="flex-1"
+                    >
+                      Outbound ({routes.length})
+                    </Button>
+                    <Button
+                      variant={showReturn ? "default" : "outline"}
+                      onClick={() => setShowReturn(true)}
+                      className="flex-1"
+                    >
+                      Return ({returnRoutes.length})
+                    </Button>
+                  </div>
+                )}
+
                 {/* Summary */}
                 <div className="flex items-center justify-between p-4 rounded-lg bg-card border">
                   <div>
                     <h2 className="text-xl font-semibold">
-                      Routes from {getAirportName(searchParams?.origin || "")}
+                      {showReturn ? "Return" : "Outbound"} Routes {showReturn ? "to" : "from"} {getAirportName(searchParams?.origin || "")}
                     </h2>
                     <p className="text-sm text-muted-foreground">
                       {processedRoutes.length} flights to {groupedRoutes.size} destinations
-                      {filterAirline && ` (filtered from ${routes.length})`}
+                      {filterAirline && ` (filtered from ${showReturn ? returnRoutes.length : routes.length})`}
                     </p>
                   </div>
                   <div className="text-right text-sm text-muted-foreground">
