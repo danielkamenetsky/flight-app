@@ -239,3 +239,109 @@ export function searchAirports(query: string, limit = 10): Airport[] {
 export function getAirportByCode(code: string): Airport | undefined {
   return airports.find((a) => a.code === code.toUpperCase());
 }
+
+// City groups for multi-airport cities
+export interface CityGroup {
+  id: string; // e.g., "TOR" for Toronto
+  name: string; // e.g., "Toronto (All Airports)"
+  city: string;
+  country: string;
+  airports: string[]; // Airport codes
+}
+
+export const cityGroups: CityGroup[] = [
+  // Canada
+  { id: "TOR", name: "Toronto (All Airports)", city: "Toronto", country: "Canada", airports: ["YYZ", "YTZ", "YHM"] },
+
+  // USA
+  { id: "NYC", name: "New York (All Airports)", city: "New York", country: "USA", airports: ["JFK", "LGA", "EWR"] },
+  { id: "WAS", name: "Washington DC (All Airports)", city: "Washington", country: "USA", airports: ["DCA", "IAD", "BWI"] },
+  { id: "CHI", name: "Chicago (All Airports)", city: "Chicago", country: "USA", airports: ["ORD", "MDW"] },
+  { id: "LAA", name: "Los Angeles (All Airports)", city: "Los Angeles", country: "USA", airports: ["LAX", "SNA", "BUR", "ONT"] },
+  { id: "SFB", name: "San Francisco Bay (All Airports)", city: "San Francisco", country: "USA", airports: ["SFO", "OAK", "SJC"] },
+  { id: "MFL", name: "Miami/Fort Lauderdale (All Airports)", city: "Miami", country: "USA", airports: ["MIA", "FLL", "PBI"] },
+  { id: "DFW", name: "Dallas/Fort Worth (All Airports)", city: "Dallas", country: "USA", airports: ["DFW", "DAL"] },
+  { id: "HOU", name: "Houston (All Airports)", city: "Houston", country: "USA", airports: ["IAH", "HOU"] },
+
+  // UK
+  { id: "LON", name: "London (All Airports)", city: "London", country: "UK", airports: ["LHR", "LGW", "STN", "LTN", "LCY"] },
+
+  // France
+  { id: "PAR", name: "Paris (All Airports)", city: "Paris", country: "France", airports: ["CDG", "ORY"] },
+
+  // Japan
+  { id: "TYO", name: "Tokyo (All Airports)", city: "Tokyo", country: "Japan", airports: ["NRT", "HND"] },
+];
+
+// Search both airports and city groups
+export interface SearchResult {
+  type: "airport" | "city";
+  code: string; // Airport code or city group ID
+  name: string;
+  city: string;
+  country: string;
+  airports?: string[]; // For city groups, the list of airport codes
+}
+
+export function searchAirportsAndCities(query: string, limit = 10): SearchResult[] {
+  if (!query || query.length === 0) return [];
+
+  const q = query.toLowerCase();
+  const results: SearchResult[] = [];
+
+  // Search city groups first
+  for (const group of cityGroups) {
+    if (
+      group.id.toLowerCase().includes(q) ||
+      group.name.toLowerCase().includes(q) ||
+      group.city.toLowerCase().includes(q)
+    ) {
+      results.push({
+        type: "city",
+        code: group.id,
+        name: group.name,
+        city: group.city,
+        country: group.country,
+        airports: group.airports,
+      });
+    }
+  }
+
+  // Then search individual airports
+  for (const airport of airports) {
+    if (
+      airport.code.toLowerCase().includes(q) ||
+      airport.name.toLowerCase().includes(q) ||
+      airport.city.toLowerCase().includes(q)
+    ) {
+      results.push({
+        type: "airport",
+        code: airport.code,
+        name: airport.name,
+        city: airport.city,
+        country: airport.country,
+      });
+    }
+  }
+
+  return results.slice(0, limit);
+}
+
+// Get city group by ID
+export function getCityGroupById(id: string): CityGroup | undefined {
+  return cityGroups.find((g) => g.id === id.toUpperCase());
+}
+
+// Check if a code is a city group
+export function isCityGroup(code: string): boolean {
+  return cityGroups.some((g) => g.id === code.toUpperCase());
+}
+
+// Get airport codes for a selection (either single airport or city group)
+export function getAirportCodes(code: string): string[] {
+  const group = getCityGroupById(code);
+  if (group) {
+    return group.airports;
+  }
+  return [code.toUpperCase()];
+}

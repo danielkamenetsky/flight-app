@@ -1,5 +1,6 @@
 import { StandbyRouteOption, RouteSearchParams } from "../types";
 import { airlineCodeToName } from "../data/airlineCodes";
+import { getAirportCodes, isCityGroup } from "../data/airports";
 
 // Amadeus API base URL (use test.api for test credentials, api for production)
 const AMADEUS_BASE_URL = "https://test.api.amadeus.com";
@@ -316,91 +317,128 @@ export async function discoverStandbyRoutes(
   const token = await getAccessToken();
   const allRoutes: StandbyRouteOption[] = [];
 
+  // Expand origin to multiple airports if it's a city group
+  const originAirports = getAirportCodes(params.origin);
+  const isMultiOrigin = originAirports.length > 1;
+
+  console.log(`Searching from ${isMultiOrigin ? originAirports.join(", ") : params.origin}...`);
+
   // If a specific destination is provided, only search that one
   if (params.destination) {
-    console.log(`Searching ${params.destination} with ${params.interlineAirlines.length} airlines...`);
+    // Also expand destination if it's a city group
+    const destAirports = getAirportCodes(params.destination);
+    const totalSearches = originAirports.length * destAirports.length;
+    let currentSearch = 0;
 
-    if (onProgress) {
-      onProgress({
-        current: 1,
-        total: 1,
-        destination: params.destination.toUpperCase(),
-        routesFound: 0,
-      });
-    }
+    console.log(`Searching ${destAirports.join(", ")} with ${params.interlineAirlines.length} airlines...`);
 
-    const routes = await searchDestination(
-      params.origin.toUpperCase(),
-      params.destination.toUpperCase(),
-      params.departureDate,
-      params.interlineAirlines,
-      params.nonStopOnly || false,
-      token
-    );
+    for (const origin of originAirports) {
+      for (const dest of destAirports) {
+        currentSearch++;
 
-    if (onProgress) {
-      onProgress({
-        current: 1,
-        total: 1,
-        destination: params.destination.toUpperCase(),
-        routesFound: routes.length,
-      });
-    }
+        if (onProgress) {
+          onProgress({
+            current: currentSearch,
+            total: totalSearches,
+            destination: dest,
+            routesFound: allRoutes.length,
+          });
+        }
 
-    return deduplicateAndSort(routes);
-  }
-
-  // Otherwise, search all hub destinations
-  const destinations = HUB_DESTINATIONS.filter((d) => d !== params.origin.toUpperCase());
-  const total = destinations.length;
-
-  console.log(`Searching ${total} destinations with ${params.interlineAirlines.length} airlines...`);
-
-  // Process destinations in batches
-  for (let i = 0; i < destinations.length; i += RATE_LIMIT.batchSize) {
-    const batch = destinations.slice(i, i + RATE_LIMIT.batchSize);
-
-    // Process batch sequentially with delays
-    for (let j = 0; j < batch.length; j++) {
-      const destination = batch[j];
-      const current = i + j + 1;
-
-      try {
         const routes = await searchDestination(
-          params.origin.toUpperCase(),
-          destination,
+          origin,
+          dest,
           params.departureDate,
           params.interlineAirlines,
           params.nonStopOnly || false,
           token
         );
 
-        allRoutes.push(...routes);
+        // Add origin airport to each route for clarity
+        allRoutes.push(...routes.map(r => ({
+          ...r,
+          originAirport: origin, // Track which origin this came from
+        })));
 
-        // Report progress
-        if (onProgress) {
-          onProgress({
-            current,
-            total,
-            destination,
-            routesFound: allRoutes.length,
-          });
+        // Delay between requests
+        if (currentSearch < totalSearches) {
+          await sleep(RATE_LIMIT.delayBetweenRequests);
         }
-
-        console.log(`[${current}/${total}] ${destination}: ${routes.length} routes (total: ${allRoutes.length})`);
-      } catch (error) {
-        console.error(`Error searching ${destination}:`, error);
-      }
-
-      // Delay between requests
-      if (j < batch.length - 1) {
-        await sleep(RATE_LIMIT.delayBetweenRequests);
       }
     }
 
-    // Longer delay between batches
-    if (i + RATE_LIMIT.batchSize < destinations.length) {
-      await sleep(RATE_LIMIT.delayBetweenBatches);
+    if (onProgress) {
+      onProgress({
+        current: totalSearches,
+        total: totalSearches,
+        destination: params.destination.toUpperCase(),
+        routesFound: allRoutes.length,
+      });
+    }
+
+    return deduplicateAndSort(allRoutes);
+  }
+
+  // Otherwise, search all hub destinations from each origin airport
+  // Filter out any origin airports from destinations
+  const destinations = HUB_DESTINATIONS.filter((d) => !originAirports.includes(d));
+  const totalSearches = originAirports.length * destinations.length;
+
+  console.log(`Searching ${destinations.length} destinations from ${originAirports.length} origin(s)...`);
+
+  // Process each origin airport
+  let globalProgress = 0;
+  for (const origin of originAirports) {
+    // Process destinations in batches
+    for (let i = 0; i < destinations.length; i += RATE_LIMIT.batchSize) {
+      const batch = destinations.slice(i, i + RATE_LIMIT.batchSize);
+
+      // Process batch sequentially with delays
+      for (let j = 0; j < batch.length; j++) {
+        const destination = batch[j];
+        globalProgress++;
+
+        try {
+          const routes = await searchDestination(
+            origin,
+            destination,
+            params.departureDate,
+            params.interlineAirlines,
+            params.nonStopOnly || false,
+            token
+          );
+
+          // Add origin airport to each route for multi-origin searches
+          allRoutes.push(...routes.map(r => ({
+            ...r,
+            originAirport: origin,
+          })));
+
+          // Report progress
+          if (onProgress) {
+            onProgress({
+              current: globalProgress,
+              total: totalSearches,
+              destination: isMultiOrigin ? `${origin}→${destination}` : destination,
+              routesFound: allRoutes.length,
+            });
+          }
+
+          console.log(`[${globalProgress}/${totalSearches}] ${origin}→${destination}: ${routes.length} routes (total: ${allRoutes.length})`);
+        } catch (error) {
+          console.error(`Error searching ${origin}→${destination}:`, error);
+        }
+
+        // Delay between requests
+        if (j < batch.length - 1) {
+          await sleep(RATE_LIMIT.delayBetweenRequests);
+        }
+      }
+
+      // Longer delay between batches
+      if (i + RATE_LIMIT.batchSize < destinations.length) {
+        await sleep(RATE_LIMIT.delayBetweenBatches);
+      }
     }
   }
 

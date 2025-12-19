@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { SearchForm } from "@/components/SearchForm";
 import { RouteGroup } from "@/components/RouteCard";
 import { RouteSearchParams, StandbyRouteOption } from "@/lib/types";
@@ -10,6 +10,8 @@ import {
   getAirportName,
   ProgressCallback,
 } from "@/lib/api/amadeus";
+import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 interface SearchProgress {
   current: number;
@@ -18,6 +20,8 @@ interface SearchProgress {
   routesFound: number;
 }
 
+type SortOption = "time" | "airline" | "duration" | "destination";
+
 export default function Home() {
   const [routes, setRoutes] = useState<StandbyRouteOption[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -25,6 +29,70 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useState<RouteSearchParams | null>(null);
   const [progress, setProgress] = useState<SearchProgress | null>(null);
+  const [sortBy, setSortBy] = useState<SortOption>("time");
+  const [filterAirline, setFilterAirline] = useState<string>("");
+
+  // Get unique airlines from results
+  const uniqueAirlines = useMemo(() => {
+    const airlines = new Set(routes.map((r) => r.airline));
+    return Array.from(airlines).sort();
+  }, [routes]);
+
+  // Sort and filter routes
+  const processedRoutes = useMemo(() => {
+    let filtered = routes;
+
+    // Apply airline filter
+    if (filterAirline) {
+      filtered = filtered.filter((r) => r.airline === filterAirline);
+    }
+
+    // Apply sorting
+    return [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case "time":
+          return new Date(a.departure).getTime() - new Date(b.departure).getTime();
+        case "airline":
+          return a.airline.localeCompare(b.airline);
+        case "duration":
+          // Parse duration like "2h 30m" to minutes
+          const parseDuration = (d: string) => {
+            const match = d.match(/(\d+)h\s*(\d+)?m?/);
+            if (!match) return 0;
+            return parseInt(match[1]) * 60 + (parseInt(match[2]) || 0);
+          };
+          return parseDuration(a.duration) - parseDuration(b.duration);
+        case "destination":
+          return a.destination.localeCompare(b.destination);
+        default:
+          return 0;
+      }
+    });
+  }, [routes, sortBy, filterAirline]);
+
+  // Export to CSV
+  const exportToCSV = () => {
+    const headers = ["Destination", "City", "Airline", "Flight", "Departure", "Arrival", "Duration", "Seats"];
+    const rows = processedRoutes.map((r) => [
+      r.destination,
+      r.destinationName,
+      r.airlineName,
+      r.flightNumber,
+      new Date(r.departure).toLocaleString(),
+      new Date(r.arrival).toLocaleString(),
+      r.duration,
+      r.numberOfBookableSeats || "N/A",
+    ]);
+
+    const csv = [headers, ...rows].map((row) => row.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `standby-routes-${searchParams?.origin}-${searchParams?.departureDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSearch = async (params: RouteSearchParams) => {
     setIsLoading(true);
@@ -55,8 +123,8 @@ export default function Home() {
     }
   };
 
-  // Group routes by destination
-  const groupedRoutes = groupRoutesByDestination(routes);
+  // Group routes by destination (using processed/filtered routes)
+  const groupedRoutes = groupRoutesByDestination(processedRoutes);
   const sortedDestinations = Array.from(groupedRoutes.entries()).sort(
     ([, a], [, b]) => b.length - a.length
   );
@@ -65,13 +133,18 @@ export default function Home() {
     <div className="min-h-screen bg-background">
       <main className="container mx-auto px-4 py-8">
         {/* Header */}
-        <div className="mb-8 text-center">
-          <h1 className="text-4xl font-bold tracking-tight">
-            Standby Route Finder
-          </h1>
-          <p className="mt-2 text-lg text-muted-foreground">
-            Discover available interline routes from your airport
-          </p>
+        <div className="mb-8">
+          <div className="flex justify-end mb-2">
+            <ThemeToggle />
+          </div>
+          <div className="text-center">
+            <h1 className="text-4xl font-bold tracking-tight">
+              Standby Route Finder
+            </h1>
+            <p className="mt-2 text-lg text-muted-foreground">
+              Discover available interline routes from your airport
+            </p>
+          </div>
         </div>
 
         <div className="grid gap-8 lg:grid-cols-[420px_1fr]">
@@ -150,12 +223,63 @@ export default function Home() {
                       Routes from {getAirportName(searchParams?.origin || "")}
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      {routes.length} flights to {groupedRoutes.size} destinations
+                      {processedRoutes.length} flights to {groupedRoutes.size} destinations
+                      {filterAirline && ` (filtered from ${routes.length})`}
                     </p>
                   </div>
                   <div className="text-right text-sm text-muted-foreground">
                     <p>{searchParams?.interlineAirlines.length} airlines searched</p>
                     <p>{searchParams?.nonStopOnly ? "Non-stop only" : "Including connections"}</p>
+                  </div>
+                </div>
+
+                {/* Sort, Filter & Export Controls */}
+                <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-muted/50 border">
+                  {/* Sort */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">Sort:</span>
+                    <div className="flex gap-1">
+                      {[
+                        { value: "time", label: "Time" },
+                        { value: "airline", label: "Airline" },
+                        { value: "duration", label: "Duration" },
+                        { value: "destination", label: "Dest" },
+                      ].map((option) => (
+                        <Button
+                          key={option.value}
+                          variant={sortBy === option.value ? "default" : "outline"}
+                          size="sm"
+                          onClick={() => setSortBy(option.value as SortOption)}
+                          className="h-7 text-xs"
+                        >
+                          {option.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Filter by Airline */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">Airline:</span>
+                    <select
+                      value={filterAirline}
+                      onChange={(e) => setFilterAirline(e.target.value)}
+                      className="h-7 text-xs rounded border bg-background px-2"
+                    >
+                      <option value="">All ({uniqueAirlines.length})</option>
+                      {uniqueAirlines.map((code) => (
+                        <option key={code} value={code}>
+                          {code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Export */}
+                  <div className="ml-auto">
+                    <Button variant="outline" size="sm" onClick={exportToCSV} className="h-7 text-xs">
+                      Export CSV
+                    </Button>
                   </div>
                 </div>
 

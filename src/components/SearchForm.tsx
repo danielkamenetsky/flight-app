@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,18 +10,55 @@ import { airlinesByCategory } from "@/lib/data/airlineCodes";
 import { FOCUSED_AIRLINES } from "@/lib/api/amadeus";
 import { AirportSelect } from "@/components/AirportSelect";
 
+// LocalStorage key
+const PREFS_KEY = "standby-finder-prefs";
+
+interface SearchPreferences {
+  origin: string;
+  selectedAirlines: string[];
+  nonStopOnly: boolean;
+  expandedCategories: string[];
+}
+
+function loadPreferences(): SearchPreferences | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = localStorage.getItem(PREFS_KEY);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePreferences(prefs: SearchPreferences) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 interface SearchFormProps {
   onSearch: (params: RouteSearchParams) => void;
   isLoading?: boolean;
 }
 
 export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
-  const [origin, setOrigin] = useState("YYZ");
+  // Load saved preferences or use defaults
+  const saved = loadPreferences();
+
+  const [origin, setOrigin] = useState(saved?.origin || "YYZ");
   const [destination, setDestination] = useState("");
   const [departureDate, setDepartureDate] = useState("");
-  const [selectedAirlines, setSelectedAirlines] = useState<string[]>(FOCUSED_AIRLINES);
-  const [nonStopOnly, setNonStopOnly] = useState(true);
-  const [expandedCategories, setExpandedCategories] = useState<string[]>(["Canadian Majors", "US Majors"]);
+  const [selectedAirlines, setSelectedAirlines] = useState<string[]>(saved?.selectedAirlines || FOCUSED_AIRLINES);
+  const [nonStopOnly, setNonStopOnly] = useState(saved?.nonStopOnly ?? true);
+  const [expandedCategories, setExpandedCategories] = useState<string[]>(saved?.expandedCategories || ["Canadian Majors", "US Majors"]);
+
+  // Save preferences when they change
+  useEffect(() => {
+    savePreferences({ origin, selectedAirlines, nonStopOnly, expandedCategories });
+  }, [origin, selectedAirlines, nonStopOnly, expandedCategories]);
 
   const handleAirlineToggle = (code: string) => {
     setSelectedAirlines((prev) =>

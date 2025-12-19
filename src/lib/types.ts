@@ -143,6 +143,7 @@ export interface StandbyRouteOption {
   duration: string;
   hasGeneralAvailability: boolean;
   numberOfBookableSeats?: number;
+  originAirport?: string; // For multi-airport city searches
 }
 
 export interface RouteSearchParams {

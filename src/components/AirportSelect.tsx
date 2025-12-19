@@ -2,7 +2,12 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
-import { searchAirports, getAirportByCode, Airport } from "@/lib/data/airports";
+import {
+  searchAirportsAndCities,
+  getAirportByCode,
+  getCityGroupById,
+  SearchResult,
+} from "@/lib/data/airports";
 
 interface AirportSelectProps {
   value: string;
@@ -21,7 +26,7 @@ export function AirportSelect({
 }: AirportSelectProps) {
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
-  const [results, setResults] = useState<Airport[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -29,6 +34,12 @@ export function AirportSelect({
   // Get display value
   const displayValue = value
     ? (() => {
+        // Check if it's a city group
+        const cityGroup = getCityGroupById(value);
+        if (cityGroup) {
+          return `${cityGroup.id} - ${cityGroup.name}`;
+        }
+        // Otherwise it's an airport
         const airport = getAirportByCode(value);
         return airport ? `${airport.code} - ${airport.city}` : value;
       })()
@@ -42,16 +53,16 @@ export function AirportSelect({
     setSelectedIndex(0);
 
     if (newQuery.length > 0) {
-      setResults(searchAirports(newQuery, 8));
+      setResults(searchAirportsAndCities(newQuery, 10));
     } else {
       setResults([]);
     }
   };
 
   // Handle selection
-  const handleSelect = (airport: Airport | null) => {
-    if (airport) {
-      onChange(airport.code);
+  const handleSelect = (result: SearchResult | null) => {
+    if (result) {
+      onChange(result.code);
       setQuery("");
     } else {
       onChange("");
@@ -96,7 +107,7 @@ export function AirportSelect({
   const handleFocus = () => {
     setIsOpen(true);
     if (query.length > 0) {
-      setResults(searchAirports(query, 8));
+      setResults(searchAirportsAndCities(query, 10));
     }
   };
 
@@ -150,27 +161,38 @@ export function AirportSelect({
           )}
 
           {/* Results */}
-          {results.map((airport, index) => {
+          {results.map((result, index) => {
             const adjustedIndex = allowEmpty ? index + 1 : index;
             return (
               <div
-                key={airport.code}
+                key={`${result.type}-${result.code}`}
                 className={`px-3 py-2 cursor-pointer ${
                   selectedIndex === adjustedIndex
                     ? "bg-accent text-accent-foreground"
                     : "hover:bg-muted"
-                }`}
-                onClick={() => handleSelect(airport)}
+                } ${result.type === "city" ? "border-l-2 border-primary" : ""}`}
+                onClick={() => handleSelect(result)}
               >
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-semibold text-sm w-10">
-                    {airport.code}
+                  <span className={`font-mono font-semibold text-sm w-10 ${result.type === "city" ? "text-primary" : ""}`}>
+                    {result.code}
                   </span>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm truncate">{airport.city}</div>
-                    <div className="text-xs text-muted-foreground truncate">
-                      {airport.name}, {airport.country}
-                    </div>
+                    {result.type === "city" ? (
+                      <>
+                        <div className="text-sm truncate font-medium">{result.name}</div>
+                        <div className="text-xs text-muted-foreground truncate">
+                          {result.airports?.join(", ")}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-sm truncate">{result.city}</div>
+                        <div className="text-xs text-muted-foreground truncate">
+                          {result.name}, {result.country}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
